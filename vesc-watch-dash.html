@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>VESC Watch Dash</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100vw; height: 100vh; background: #000; color: #fff;
+    overflow: hidden; touch-action: pan-y; user-select: none;
+  }
+
+  /* Horizontal 3-screen swipe container: [0: Motor Settings] [1: Main Dash] [2: App Settings] */
+  #track {
+    display: flex; width: 300vw; height: 100vh;
+    transform: translateX(-100vw);
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .page {
+    width: 100vw; height: 100vh; flex-shrink: 0;
+    border-radius: 50%; position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 8vw; overflow: hidden;
+  }
+
+  /* Page dots at very top */
+  #dots {
+    position: fixed; top: 3.2vw; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 2.2vw; z-index: 20;
+  }
+  .dot { width: 2vw; height: 2vw; border-radius: 50%; background: #333; transition: 0.2s; }
+  .dot.active { background: #00e5ff; transform: scale(1.25); }
+
+  /* Connect Overlay */
+  #connectOverlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.94); z-index: 50;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    border-radius: 50%; padding: 10vw; text-align: center;
+  }
+  #connectBtn {
+    background: #00e5ff; color: #000; border: none; border-radius: 999px;
+    padding: 4.5vw 8vw; font-size: 5.5vw; font-weight: 800; cursor: pointer;
+    box-shadow: 0 0 20px rgba(0,229,255,0.4);
+  }
+  #statusMsg { font-size: 3.8vw; color: #ff5252; margin-top: 3vw; max-width: 75vw; }
+
+  /* ================= PAGE 1: MAIN DASHBOARD ================= */
+  #mainPage { justify-content: space-between; padding-top: 11vw; padding-bottom: 11vw; }
+  .speed-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; margin-top: 2vw; }
+  #spd { font-size: 27vw; font-weight: 800; line-height: 0.92; color: #00e5ff; letter-spacing: -1px; }
+  #unit { font-size: 4.5vw; font-weight: 700; color: #777; letter-spacing: 1.5px; margin-top: 1vw; }
+
+  /* Curved bottom telemetry row: Temp | Percentage | Voltage */
+  .bottom-stats {
+    display: flex; align-items: flex-end; justify-content: center;
+    gap: 5.5vw; width: 88vw; margin-bottom: 1vw;
+  }
+  .stat { display: flex; flex-direction: column; align-items: center; }
+  .stat.side { transform: translateY(-3.5vw); } /* lifts outer items to follow round bezel */
+  .stat-val { font-size: 6.2vw; font-weight: 800; line-height: 1.1; }
+  .stat-lbl { font-size: 3.2vw; font-weight: 600; color: #777; text-transform: uppercase; }
+  #tempVal { color: #ff6e40; }
+  #pctVal  { color: #00e676; font-size: 7vw; }
+  #voltVal { color: #ffd740; }
+
+  /* ================= PAGE 0 & 2: SETTINGS PAGES ================= */
+  .page-title { font-size: 4.8vw; font-weight: 800; color: #00e5ff; margin-bottom: 3vw; text-transform: uppercase; letter-spacing: 0.8px; }
+  .ctrl-group { width: 78vw; display: flex; flex-direction: column; gap: 2.5vw; }
+  .row-ctrl {
+    background: #141414; border: 1px solid #262626; border-radius: 4vw;
+    padding: 2.2vw 3.5vw; display: flex; align-items: center; justify-content: space-between;
+  }
+  .row-lbl { font-size: 3.8vw; color: #ccc; font-weight: 600; }
+  .stepper { display: flex; align-items: center; gap: 2.5vw; }
+  .s-btn {
+    width: 7.5vw; height: 7.5vw; border-radius: 50%; border: none;
+    background: #252525; color: #fff; font-size: 5vw; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .s-btn:active { background: #00e5ff; color: #000; }
+  .s-val { font-size: 4.2vw; font-weight: 800; min-width: 12vw; text-align: center; color: #fff; }
+
+  .action-btn {
+    width: 74vw; padding: 3vw; border: none; border-radius: 999px;
+    font-size: 4.2vw; font-weight: 800; margin-top: 2vw; cursor: pointer;
+  }
+  .btn-apply { background: #00e676; color: #000; }
+  .btn-disc  { background: #ff5252; color: #fff; }
+  .toast { font-size: 3.5vw; color: #00e676; height: 4.5vw; margin-top: 1.5vw; }
+</style>
+</head>
+<body>
+
+  <!-- Page Indicator Dots -->
+  <div id="dots">
+    <div class="dot" id="dot0"></div>
+    <div class="dot active" id="dot1"></div>
+    <div class="dot" id="dot2"></div>
+  </div>
+
+  <!-- Initial Connect Screen -->
+  <div id="connectOverlay">
+    <button id="connectBtn">CONNECT VESC</button>
+    <div id="statusMsg">Tap to pair Spintend Ubox</div>
+  </div>
+
+  <!-- Swipeable 3-Page Track -->
+  <div id="track">
+
+    <!-- PAGE 0 (Swipe Right -> Left Screen): MOTOR SETTINGS -->
+    <div class="page" id="motorPage">
+      <div class="page-title">Motor Settings</div>
+      <div class="ctrl-group">
+        <div class="row-ctrl">
+          <span class="row-lbl">Batt Max</span>
+          <div class="stepper">
+            <button class="s-btn" onclick="adj('battMax', -2)">-</button>
+            <span class="s-val" id="battMaxVal">15A</span>
+            <button class="s-btn" onclick="adj('battMax', 2)">+</button>
+          </div>
+        </div>
+        <div class="row-ctrl">
+          <span class="row-lbl">Motor Max</span>
+          <div class="stepper">
+            <button class="s-btn" onclick="adj('motorMax', -5)">-</button>
+            <span class="s-val" id="motorMaxVal">45A</span>
+            <button class="s-btn" onclick="adj('motorMax', 5)">+</button>
+          </div>
+        </div>
+        <div class="row-ctrl">
+          <span class="row-lbl">Brake Max</span>
+          <div class="stepper">
+            <button class="s-btn" onclick="adj('brakeMax', -5)">-</button>
+            <span class="s-val" id="brakeMaxVal">-25A</span>
+            <button class="s-btn" onclick="adj('brakeMax', 5)">+</button>
+          </div>
+        </div>
+      </div>
+      <button class="action-btn btn-apply" onclick="applyMotorSettings()">APPLY TO VESC</button>
+      <div class="toast" id="motorToast"></div>
+    </div>
+
+    <!-- PAGE 1 (Center Screen): MAIN SPEED + BOTTOM STATS -->
+    <div class="page" id="mainPage">
+      <div class="speed-wrap">
+        <div id="spd">0.0</div>
+        <div id="unit">KM/H</div>
+      </div>
+
+      <div class="bottom-stats">
+        <div class="stat side">
+          <span class="stat-val" id="tempVal">--°C</span>
+          <span class="stat-lbl">TEMP</span>
+        </div>
+        <div class="stat">
+          <span class="stat-val" id="pctVal">--%</span>
+          <span class="stat-lbl">BATT</span>
+        </div>
+        <div class="stat side">
+          <span class="stat-val" id="voltVal">--.-V</span>
+          <span class="stat-lbl">VOLT</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- PAGE 2 (Swipe Left -> Right Screen): APP SETTINGS -->
+    <div class="page" id="appPage">
+      <div class="page-title">App Settings</div>
+      <div class="ctrl-group">
+        <div class="row-ctrl">
+          <span class="row-lbl">Cells (S)</span>
+          <div class="stepper">
+            <button class="s-btn" onclick="adj('cells', -1)">-</button>
+            <span class="s-val" id="cellsVal">17S</span>
+            <button class="s-btn" onclick="adj('cells', 1)">+</button>
+          </div>
+        </div>
+        <div class="row-ctrl">
+          <span class="row-lbl">Wheel mm</span>
+          <div class="stepper">
+            <button class="s-btn" onclick="adj('wheelMm', -2)">-</button>
+            <span class="s-val" id="wheelMmVal">254</span>
+            <button class="s-btn" onclick="adj('wheelMm', 2)">+</button>
+          </div>
+        </div>
+        <div class="row-ctrl">
+          <span class="row-lbl">Pole Pairs</span>
+          <div class="stepper">
+            <button class="s-btn" onclick="adj('poles', -1)">-</button>
+            <span class="s-val" id="polesVal">15</span>
+            <button class="s-btn" onclick="adj('poles', 1)">+</button>
+          </div>
+        </div>
+      </div>
+      <button class="action-btn btn-disc" onclick="disconnectVesc()">DISCONNECT</button>
+    </div>
+
+  </div>
+
+<script>
+// ================= SAVED APP & MOTOR STATE =================
+const cfg = Object.assign({
+  cells: 17,       // 17S battery default
+  wheelMm: 254,    // 10-inch Joyor S5-Z tire
+  poles: 15,       // 30-magnet hub motor
+  battMax: 15,     // Safe default for 4S2P add-on pack
+  motorMax: 45,
+  brakeMax: -25
+}, JSON.parse(localStorage.getItem('vescWatchCfg') || '{}'));
+
+function saveCfg() {
+  localStorage.setItem('vescWatchCfg', JSON.stringify(cfg));
+  renderCfg();
+}
+
+function renderCfg() {
+  document.getElementById('cellsVal').textContent = cfg.cells + 'S';
+  document.getElementById('wheelMmVal').textContent = cfg.wheelMm;
+  document.getElementById('polesVal').textContent = cfg.poles;
+  document.getElementById('battMaxVal').textContent = cfg.battMax + 'A';
+  document.getElementById('motorMaxVal').textContent = cfg.motorMax + 'A';
+  document.getElementById('brakeMaxVal').textContent = cfg.brakeMax + 'A';
+}
+
+function adj(key, delta) {
+  cfg[key] += delta;
+  if (key === 'cells') cfg.cells = Math.max(10, Math.min(24, cfg.cells));
+  if (key === 'wheelMm') cfg.wheelMm = Math.max(100, Math.min(800, cfg.wheelMm));
+  if (key === 'poles') cfg.poles = Math.max(1, Math.min(30, cfg.poles));
+  if (key === 'battMax') cfg.battMax = Math.max(5, Math.min(100, cfg.battMax));
+  if (key === 'motorMax') cfg.motorMax = Math.max(10, Math.min(150, cfg.motorMax));
+  if (key === 'brakeMax') cfg.brakeMax = Math.max(-100, Math.min(-5, cfg.brakeMax));
+  saveCfg();
+}
+renderCfg();
+
+// ================= SWIPE NAVIGATION =================
+// Page index: 0 = Motor Settings (swipe right), 1 = Main Dash, 2 = App Settings (swipe left)
+let currentPage = 1;
+let touchStartX = 0;
+
+function goToPage(idx) {
+  currentPage = Math.max(0, Math.min(2, idx));
+  document.getElementById('track').style.transform = `translateX(${-currentPage * 100}vw)`;
+  for (let i = 0; i < 3; i++) {
+    document.getElementById('dot' + i).classList.toggle('active', i === currentPage);
+  }
+}
+
+document.addEventListener('touchstart', e => {
+  touchStartX = e.touches[0].clientX;
+}, { passive: true });
+
+document.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (Math.abs(dx) > 45) {
+    if (dx > 0) goToPage(currentPage - 1); // Swipe right -> goes left (Motor Settings)
+    else goToPage(currentPage + 1);        // Swipe left  -> goes right (App Settings)
+  }
+}, { passive: true });
+
+// ================= VESC BLE PROTOCOL & CRC16 =================
+const NUS_SVC = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_RX  = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_TX  = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const GET_VALUES_PKT = new Uint8Array([0x02, 0x01, 0x04, 0x40, 0x84, 0x03]);
+
+let bleDevice = null;
+let rxChar = null;
+let pollTimer = null;
+let rxBuf = [];
+
+function crc16(bytes) {
+  let crc = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= (bytes[i] << 8);
+    for (let j = 0; j < 8; j++) {
+      crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+      crc &= 0xFFFF;
+    }
+  }
+  return crc;
+}
+
+function buildVescPacket(payloadBytes) {
+  const crc = crc16(payloadBytes);
+  const pkt = new Uint8Array(payloadBytes.length + 5);
+  pkt[0] = 0x02;
+  pkt[1] = payloadBytes.length;
+  pkt.set(payloadBytes, 2);
+  pkt[pkt.length - 3] = (crc >> 8) & 0xFF;
+  pkt[pkt.length - 2] = crc & 0xFF;
+  pkt[pkt.length - 1] = 0x03;
+  return pkt;
+}
+
+// Send VESC terminal commands (COMM_TERMINAL_CMD = 20) to safely update current limits
+async function sendTerminalCmd(cmdStr) {
+  if (!rxChar) return;
+  const enc = new TextEncoder().encode(cmdStr);
+  const payload = new Uint8Array(enc.length + 1);
+  payload[0] = 20; // COMM_TERMINAL_CMD
+  payload.set(enc, 1);
+  const pkt = buildVescPacket(payload);
+  await rxChar.writeValueWithoutResponse(pkt);
+}
+
+async function applyMotorSettings() {
+  const toast = document.getElementById('motorToast');
+  if (!rxChar) {
+    toast.textContent = 'Not connected';
+    return;
+  }
+  try {
+    toast.textContent = 'Sending...';
+    await sendTerminalCmd(`mc_l_in_current_max ${cfg.battMax}`);
+    await new Promise(r => setTimeout(r, 80));
+    await sendTerminalCmd(`mc_l_current_max ${cfg.motorMax}`);
+    await new Promise(r => setTimeout(r, 80));
+    await sendTerminalCmd(`mc_l_current_min ${cfg.brakeMax}`);
+    toast.textContent = 'Applied!';
+    setTimeout(() => toast.textContent = '', 2000);
+  } catch (e) {
+    toast.textContent = 'Write error';
+  }
+}
+
+// Calculate Li-ion percentage from pack voltage & configured S count
+function calcBatteryPct(volts, cells) {
+  const vCell = volts / cells;
+  const minV = 3.10; // Empty under load
+  const maxV = 4.18; // Full resting
+  const pct = ((vCell - minV) / (maxV - minV)) * 100;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+function parseVesc(payload) {
+  if (payload.length < 54 || payload[0] !== 0x04) return;
+  const dv = new DataView(new Uint8Array(payload).buffer);
+
+  const temp = dv.getInt16(1, false) / 10.0;
+  const erpm = dv.getInt32(23, false);
+  const volts = dv.getUint16(27, false) / 10.0;
+
+  const rpm = Math.abs(erpm) / cfg.poles;
+  const kmh = (rpm * (cfg.wheelMm / 1000.0) * Math.PI * 60.0) / 1000.0;
+  const pct = calcBatteryPct(volts, cfg.cells);
+
+  document.getElementById('spd').textContent = kmh.toFixed(1);
+  document.getElementById('tempVal').textContent = temp.toFixed(0) + '°C';
+  document.getElementById('pctVal').textContent = pct + '%';
+  document.getElementById('voltVal').textContent = volts.toFixed(1) + 'V';
+}
+
+function onNotify(e) {
+  const bytes = new Uint8Array(e.target.value.buffer);
+  for (const b of bytes) {
+    if (rxBuf.length === 0 && b !== 0x02) continue;
+    rxBuf.push(b);
+    if (rxBuf.length >= 5 && rxBuf[0] === 0x02) {
+      const len = rxBuf[1];
+      const total = len + 5;
+      if (rxBuf.length >= total) {
+        if (rxBuf[total - 1] === 0x03) parseVesc(rxBuf.slice(2, 2 + len));
+        rxBuf = [];
+      }
+    } else if (rxBuf.length > 512) {
+      rxBuf = [];
+    }
+  }
+}
+
+document.getElementById('connectBtn').onclick = async () => {
+  const msg = document.getElementById('statusMsg');
+  try {
+    if (!navigator.bluetooth) throw new Error('Web Bluetooth not supported in this browser');
+    msg.textContent = 'Scanning...';
+    bleDevice = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [NUS_SVC] }]
+    });
+    bleDevice.addEventListener('gattserverdisconnected', () => {
+      clearInterval(pollTimer);
+      rxChar = null;
+      document.getElementById('connectOverlay').style.display = 'flex';
+      msg.textContent = 'Disconnected';
+    });
+
+    const server = await bleDevice.gatt.connect();
+    const svc = await server.getPrimaryService(NUS_SVC);
+    rxChar = await svc.getCharacteristic(NUS_RX);
+    const txChar = await svc.getCharacteristic(NUS_TX);
+
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged', onNotify);
+
+    document.getElementById('connectOverlay').style.display = 'none';
+    goToPage(1);
+
+    pollTimer = setInterval(() => {
+      if (rxChar) rxChar.writeValueWithoutResponse(GET_VALUES_PKT).catch(() => {});
+    }, 200);
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+};
+
+function disconnectVesc() {
+  if (bleDevice && bleDevice.gatt.connected) {
+    bleDevice.gatt.disconnect();
+  }
+}
+</script>
+</body>
+</html>
